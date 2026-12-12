@@ -12,6 +12,11 @@
   --burgundy-tint: #f6e6e8;
   --pending: #8a6a12;
   --pending-tint: #f6f0df;
+  /* Forecast verdicts. Kept apart from punch (burgundy) and cheer (navy). */
+  --correct: #1d6b3c;
+  --correct-tint: #e2f1e7;
+  --wrong: #b3261e;
+  --wrong-tint: #fbe7e5;
   --radius-card: 20px;
   --radius-pill: 9999px;
 }

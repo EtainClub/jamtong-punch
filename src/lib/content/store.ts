@@ -1,8 +1,8 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { z, ZodError } from "zod";
 import {
-  bracketSchema, eventSchema, evaluationSchema, outcomeSchema, personSchema, sourceSchema, statementSchema, topicSchema,
-  type Bracket, type Citation, type Evaluation, type Event, type Outcome, type Person, type Source, type Statement, type Topic,
+  SETTLED_VERDICTS, bracketSchema, eventSchema, evaluationSchema, forecastSchema, outcomeSchema, personSchema, sourceSchema, statementSchema, topicSchema,
+  type Bracket, type Citation, type Evaluation, type Event, type Forecast, type Outcome, type Person, type Source, type Statement, type Topic,
 } from "@/content/schema";
 import {
   buildRelationship, citationSourceIds, evaluationEvidence, evaluationPairs, labelWordsIn, memberIds, mentionedPersonIds,
@@ -13,7 +13,7 @@ import { db } from "@/lib/firebase/admin";
 import type { AnchoredRecord, AnchorType, SourceRefs } from "@/lib/anchor/canonical";
 import { queueAnchor } from "@/lib/anchor/queue";
 
-export const contentTypeSchema = z.enum(["people", "sources", "statements", "evaluations", "events", "topics", "brackets", "outcomes"]);
+export const contentTypeSchema = z.enum(["people", "sources", "statements", "evaluations", "events", "topics", "brackets", "outcomes", "forecasts"]);
 export type ContentType = z.infer<typeof contentTypeSchema>;
 export type ContentMap = {
   people: Person;
@@ -24,6 +24,7 @@ export type ContentMap = {
   topics: Topic;
   brackets: Bracket;
   outcomes: Outcome;
+  forecasts: Forecast;
 };
 export type ContentValue = ContentMap[ContentType];
 // Authored value plus the fields the store derives from it.
@@ -44,10 +45,11 @@ const schemas = {
   topics: topicSchema,
   brackets: bracketSchema,
   outcomes: outcomeSchema,
+  forecasts: forecastSchema,
 } as const;
 
 const META_FIELDS = ["createdAt", "createdBy", "updatedAt", "updatedBy", "contributor", "rejection", "firstPublishedAt"];
-// What signed-in contributors may submit. Events, brackets and outcomes stay with operators.
+// What signed-in contributors may submit. Events, brackets, outcomes and forecasts stay with operators.
 const CONTRIBUTABLE = new Set<ContentType>(["people", "statements", "evaluations", "sources", "topics"]);
 export const DERIVED_FIELDS: Record<ContentType, string[]> = {
   people: ["counts", "searchTokens", "sourceIds"],
@@ -58,6 +60,9 @@ export const DERIVED_FIELDS: Record<ContentType, string[]> = {
   topics: ["counts"],
   brackets: [],
   outcomes: ["sourceIds"],
+  // Who made the forecast, for their track record. Null when the evaluator is
+  // not a registered person.
+  forecasts: ["speakerId"],
 };
 
 const EMPTY_PERSON_COUNTS = { statements: 0, evaluationsReceived: 0, evaluationsGiven: 0, relations: 0 };
@@ -256,9 +261,30 @@ async function validate(type: ContentType, value: ContentValue) {
       // whose content can be shown, not only linked.
       const sources = await validateCitations(outcome.citations);
       if ([...sources.values()].every((source) => source.license === "link-only")) throw new ContentError(400, "outcome needs a usable source");
+      if (outcome.forecastId) validateVerdict(outcome, (await requireRefs("forecasts", [outcome.forecastId], outcome)).get(outcome.forecastId) as Forecast);
+      return;
+    }
+    case "forecasts": {
+      const forecast = value as Forecast;
+      rejectLabels("proposition", forecast.proposition);
+      rejectLabels("criteria", forecast.criteria);
+      await requireRefs(forecast.subject.type === "statement" ? "statements" : "evaluations", [forecast.subject.id], forecast);
+      const others = await collection("forecasts").where("subject.id", "==", forecast.subject.id).select().get();
+      if (others.docs.some((snapshot) => snapshot.id !== forecast.id)) throw new ContentError(400, `a record has one forecast card: ${forecast.subject.id}`);
       return;
     }
   }
+}
+
+// A verdict is the published criteria compared with the facts, so the rules
+// are checked here rather than left to judgement.
+function validateVerdict(outcome: Outcome, forecast: Forecast) {
+  if (forecast.subject.type !== outcome.subject.type || forecast.subject.id !== outcome.subject.id) throw new ContentError(400, "the forecast card belongs to another record");
+  if (forecast.measure === "none" && outcome.verdict !== "unverifiable") throw new ContentError(400, "a forecast without criteria can only be unverifiable");
+  const settled = SETTLED_VERDICTS.includes(outcome.verdict!);
+  const early = forecast.deadline === null || outcome.asOf < forecast.deadline;
+  if (settled && early && !outcome.decisive) throw new ContentError(400, "settling a forecast before its deadline needs a decisive reason");
+  if (settled && !early && outcome.decisive) throw new ContentError(400, "a forecast settled at its deadline needs no decisive reason");
 }
 
 // ---------------------------------------------------------------- dependents
@@ -286,8 +312,9 @@ async function dependentsOf(type: ContentType, id: string): Promise<Dependent[]>
     lookups.push(findWhere("topics", "parentId", "==", id));
   }
   if (type === "events") lookups.push(findWhere("statements", "eventId", "==", id), findWhere("evaluations", "eventIds", "array-contains", id));
-  if (type === "statements") lookups.push(findWhere("brackets", "statementIds", "array-contains", id), findWhere("outcomes", "subject.id", "==", id));
-  if (type === "evaluations") lookups.push(findWhere("evaluations", "respondsTo", "==", id), findWhere("outcomes", "subject.id", "==", id));
+  if (type === "statements") lookups.push(findWhere("brackets", "statementIds", "array-contains", id), findWhere("outcomes", "subject.id", "==", id), findWhere("forecasts", "subject.id", "==", id));
+  if (type === "evaluations") lookups.push(findWhere("evaluations", "respondsTo", "==", id), findWhere("outcomes", "subject.id", "==", id), findWhere("forecasts", "subject.id", "==", id));
+  if (type === "forecasts") lookups.push(findWhere("outcomes", "forecastId", "==", id));
   return (await Promise.all(lookups)).flat().filter((item) => !(item.type === type && item.id === id));
 }
 
@@ -304,8 +331,14 @@ async function derivedFields(type: ContentType, value: ContentValue): Promise<Re
     case "evaluations": return { sourceIds: citationSourceIds([(value as Evaluation).citation]) };
     case "events": return { memberIds: memberIds(value as Event), sourceIds: citationSourceIds((value as Event).citations) };
     case "outcomes": return { sourceIds: citationSourceIds((value as Outcome).citations) };
+    case "forecasts": return { speakerId: await speakerOf((value as Forecast).subject) };
     default: return {};
   }
+}
+
+async function speakerOf(subject: Forecast["subject"]): Promise<string | null> {
+  if (subject.type === "statement") return (await getContent("statements", subject.id))?.personId ?? null;
+  return (await getContent("evaluations", subject.id))?.evaluator.personId ?? null;
 }
 
 function pairsOf(type: ContentType, value: Derived | null): string[] {
@@ -448,8 +481,17 @@ async function refreshPerson(before: Person | null, after: Person | null) {
   await recomputeAll(pairs, new Set([id]), new Set());
 }
 
+// A forecast card credits whoever said the record it is attached to.
+async function refreshForecastSpeaker(type: ContentType, after: Derived | null) {
+  if (!after || (type !== "statements" && type !== "evaluations")) return;
+  const speakerId = type === "statements" ? (after as Statement).personId : (after as Evaluation).evaluator.personId;
+  const forecasts = await collection("forecasts").where("subject.id", "==", after.id).get();
+  await Promise.all(forecasts.docs.filter((snapshot) => snapshot.get("speakerId") !== speakerId).map((snapshot) => snapshot.ref.update({ speakerId })));
+}
+
 async function refreshDerived(type: ContentType, before: Derived | null, after: Derived | null) {
   if (type === "people") return refreshPerson(before as Person | null, after as Person | null);
+  await refreshForecastSpeaker(type, after);
   const topics = new Set([...topicsOf(type, before), ...topicsOf(type, after)]);
   if (type === "topics" && after) topics.add(after.id);
   await recomputeAll(
@@ -461,7 +503,7 @@ async function refreshDerived(type: ContentType, before: Derived | null, after: 
 
 // ---------------------------------------------------------------- writes
 
-const ANCHORED: Partial<Record<ContentType, AnchorType>> = { statements: "statement", evaluations: "evaluation", outcomes: "outcome" };
+const ANCHORED: Partial<Record<ContentType, AnchorType>> = { statements: "statement", evaluations: "evaluation", outcomes: "outcome", forecasts: "forecast" };
 
 async function sourceRefs(ids: string[]): Promise<SourceRefs> {
   const sources = await getMany("sources", ids);
@@ -469,10 +511,11 @@ async function sourceRefs(ids: string[]): Promise<SourceRefs> {
 }
 
 function citedSourceIds(value: AnchoredRecord): string[] {
-  return "citation" in value ? [value.citation.sourceId] : value.citations.map((item) => item.sourceId);
+  if ("citation" in value) return [value.citation.sourceId];
+  return "citations" in value ? value.citations.map((item) => item.sourceId) : [];
 }
 
-// Statements, evaluations and outcomes are anchored on chain (lib/anchor). A
+// Statements, evaluations, outcomes and forecasts are anchored on chain (lib/anchor). A
 // source's url is part of their hash, so editing a source re-queues what cites it.
 async function refreshAnchors(type: ContentType, id: string, value: ContentValue | null) {
   const anchorType = ANCHORED[type];

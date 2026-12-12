@@ -14,6 +14,7 @@ export const contentTypes = [
   ["sources", "출처"],
   ["brackets", "월드컵"],
   ["outcomes", "결과"],
+  ["forecasts", "전망 기준"],
 ] as const;
 
 export type ContentType = (typeof contentTypes)[number][0];
@@ -48,7 +49,8 @@ export function emptyDraft(type: ContentType): Draft {
     case "topics": return { id: generatedId("topic"), name: "", description: "", parentId: null, ...base };
     case "sources": return { id: generatedId("source"), kind: "article", title: "", publisher: "", url: "", archiveUrl: null, publishedAt: today(), description: null, capturedAt: today(), video: null, license: "link-only", rightsStatus: "pending" };
     case "brackets": return { id: generatedId("bracket"), status: "draft", questionId: "more-problematic", statementIds: [] };
-    case "outcomes": return { id: generatedId("outcome"), subject: { type: "statement", id: "" }, asOf: today(), summary: "", figures: [], citations: [emptyCitation()], ...base };
+    case "outcomes": return { id: generatedId("outcome"), subject: { type: "statement", id: "" }, asOf: today(), summary: "", figures: [], citations: [emptyCitation()], forecastId: null, verdict: null, decisive: null, ...base };
+    case "forecasts": return { id: generatedId("forecast"), subject: { type: "evaluation", id: "" }, proposition: "", criteria: "", deadline: null, deadlineLabel: null, measure: "figure", ...base };
   }
 }
 
@@ -102,6 +104,7 @@ export function itemLabel(type: ContentType, item: Draft, names: Map<string, str
       const subject = item.subject as { id?: string } | undefined;
       return `${subject?.id || "?"} · ${text("summary").slice(0, 40) || item.id}`;
     }
+    case "forecasts": return text("proposition").slice(0, 60) || item.id;
   }
 }
 

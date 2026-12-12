@@ -399,3 +399,35 @@
 .ledger td { border-bottom: 1px solid var(--stone); padding: 8px 4px; vertical-align: top; }
 .ledger td a { color: var(--ink); font-weight: 700; text-decoration: none; }
 .ledger td small { display: block; overflow: hidden; color: var(--smoke); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
+
+/* Forecast verdicts */
+.outcomes[data-forecast] { border-color: var(--stone); border-left-color: var(--ink); background: var(--taupe); }
+.outcomes[data-forecast] h4 { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.verdict { display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: var(--radius-pill); padding: 2px 9px; font-size: 12px; font-weight: 800; letter-spacing: 0; white-space: nowrap; }
+.verdict[data-verdict="correct"] { background: var(--correct-tint); color: var(--correct); }
+.verdict[data-verdict="wrong"] { background: var(--wrong-tint); color: var(--wrong); }
+.verdict[data-verdict="partly"] { background: var(--pending-tint); color: var(--pending); }
+.verdict[data-verdict="pending"] { background: var(--stone); color: var(--graphite); }
+.verdict[data-verdict="unverifiable"], .verdict[data-verdict="awaiting"] { border-color: var(--ash); color: var(--smoke); }
+.criteria { display: grid; gap: 4px; margin: 0; font-size: 14px; line-height: 1.55; }
+.criteria div { display: grid; grid-template-columns: 36px 1fr; gap: 8px; }
+.criteria dt { color: var(--smoke); font-weight: 700; }
+.criteria dd { margin: 0; color: var(--graphite); }
+.decisive { margin: 0; color: var(--graphite); font-size: 13px; }
+.tally { display: grid; gap: 10px; border: 1px solid var(--stone); border-radius: var(--radius-card); background: white; padding: 16px; }
+.tallyBar { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: var(--radius-pill); background: var(--stone); }
+.tallyBar span { flex-basis: 0; }
+.tallyBar [data-verdict="correct"] { background: var(--correct); }
+.tallyBar [data-verdict="wrong"] { background: var(--wrong); }
+.tallyBar [data-verdict="partly"] { background: var(--pending); }
+.tallyBar [data-verdict="pending"] { background: var(--ash); }
+.tallyBar [data-verdict="unverifiable"], .tallyBar [data-verdict="awaiting"] { background: var(--stone); }
+.tallyCounts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tallyCounts li { display: flex; align-items: center; gap: 6px; }
+.tally .note { margin: 0; }
+.forecastItem { display: grid; gap: 8px; border: 1px solid var(--stone); border-radius: var(--radius-card); background: white; padding: 16px; }
+.forecastItem .quote { font-size: 15px; }
+.forecastItem .outcomeText { color: var(--graphite); font-size: 14px; }
+.forecastPreview { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.forecastPreview li { display: flex; align-items: baseline; gap: 8px; font-size: 14px; line-height: 1.5; }
+.forecastPreview a { color: var(--ink); }

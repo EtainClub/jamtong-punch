@@ -62,3 +62,8 @@ export const evaluationFormatLabels: Record<string, string> = {
 export const participantRoleLabels: Record<string, string> = {
   principal: "당사자", participant: "참여", commenter: "발언",
 };
+
+// Forecast verdicts, in the order a track record lists them.
+export const verdictLabels = {
+  correct: "맞음", wrong: "틀림", partly: "일부 맞음", pending: "진행 중", unverifiable: "판정 불가",
+} as const;

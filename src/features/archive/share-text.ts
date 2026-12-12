@@ -1,6 +1,6 @@
 import type { Outcome } from "@/content/schema";
 import type { EvaluationView, StatementView } from "@/lib/archive/read";
-import { formatDate, formatShortDate, statementKindLabels } from "@/lib/content/format";
+import { formatDate, formatShortDate, statementKindLabels, verdictLabels } from "@/lib/content/format";
 import type { Names } from "./components";
 
 // What a shared link says about one record: the same words on the page
@@ -14,7 +14,9 @@ function sentence(parts: Array<string | null | undefined | false>) {
   const text = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   return text.length > MAX_DESCRIPTION ? `${text.slice(0, MAX_DESCRIPTION - 1)}…` : text;
 }
-const after = (outcome?: Outcome | null) => outcome && `그 후(${formatShortDate(outcome.asOf)} 기준): ${outcome.summary}`;
+const after = (outcome?: Outcome | null) => outcome && (outcome.verdict
+  ? `전망 판정(${formatShortDate(outcome.asOf)} 기준) ${verdictLabels[outcome.verdict]}: ${outcome.summary}`
+  : `그 후(${formatShortDate(outcome.asOf)} 기준): ${outcome.summary}`);
 
 export function statementShare(statement: StatementView, names: Names, extras: ShareExtras = {}) {
   const speaker = names[statement.personId] ?? "알 수 없는 인물";

@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import type { Bracket, Evaluation, Event, Outcome, Person, Relationship, Source, SourceAvailability, Statement, Topic } from "@/content/schema";
+import type { Bracket, Evaluation, Event, Forecast, Outcome, Person, Relationship, Source, SourceAvailability, Statement, Topic, Verdict } from "@/content/schema";
 import type { AnchorType } from "@/lib/anchor/canonical";
 import type { AnchorVersion } from "@/lib/anchor/versions";
 import { authored } from "@/lib/content/store";
@@ -37,6 +37,7 @@ const statement = (snapshot: Snapshot): StatementView => ({ ...authored("stateme
 const evaluation = (snapshot: Snapshot): EvaluationView => ({ ...authored("evaluations", snapshot.data()!), contributor: credit(snapshot) });
 const event = (snapshot: Snapshot): Event => authored("events", snapshot.data()!);
 const outcome = (snapshot: Snapshot): Outcome => authored("outcomes", snapshot.data()!);
+const forecast = (snapshot: Snapshot): Forecast => authored("forecasts", snapshot.data()!);
 const topic = (snapshot: Snapshot): TopicView => ({ ...authored("topics", snapshot.data()!), counts: snapshot.get("counts") ?? { statements: 0, evaluations: 0, events: 0, people: 0 } });
 const published = (collection: string) => db.collection(collection).where("status", "==", "published");
 
@@ -179,21 +180,65 @@ export const getSources = unstable_cache(async (ids: string[]): Promise<Record<s
   return Object.fromEntries(snapshots.filter((snapshot) => snapshot.exists).map((snapshot) => [snapshot.id, { ...authored("sources", snapshot.data()!), availability: snapshot.get("availability") ?? null }]));
 }, ["archive", "sources"], CACHE);
 
+// An outcome with the forecast card it judges, when it carries a verdict.
+export type OutcomeView = Outcome & { forecast: Forecast | null };
+
+async function publishedByIds<T>(collection: string, field: string, ids: string[], map: (snapshot: Snapshot) => T): Promise<T[]> {
+  const unique = [...new Set(ids)].sort();
+  const result: T[] = [];
+  for (let offset = 0; offset < unique.length; offset += 30) {
+    result.push(...(await published(collection).where(field, "in", unique.slice(offset, offset + 30)).get()).docs.map(map));
+  }
+  return result;
+}
+
+const byAsOf = (left: Outcome, right: Outcome) => left.asOf.localeCompare(right.asOf) || left.id.localeCompare(right.id);
+
 // "그 후 실제로는" for a set of statements and evaluations, keyed by the
 // record they follow, oldest fact first. Ids are unique across both types.
-export const outcomesFor = unstable_cache(async (subjectIds: string[]): Promise<Record<string, Outcome[]>> => {
-  const unique = [...new Set(subjectIds)].sort();
-  const result: Record<string, Outcome[]> = {};
-  for (let offset = 0; offset < unique.length; offset += 30) {
-    const snapshots = await published("outcomes").where("subject.id", "in", unique.slice(offset, offset + 30)).get();
-    for (const item of snapshots.docs.map(outcome)) (result[item.subject.id] ??= []).push(item);
-  }
-  for (const items of Object.values(result)) items.sort((left, right) => left.asOf.localeCompare(right.asOf));
+export const outcomesFor = unstable_cache(async (subjectIds: string[]): Promise<Record<string, OutcomeView[]>> => {
+  const outcomes = await publishedByIds("outcomes", "subject.id", subjectIds, outcome);
+  const forecasts = new Map((await publishedByIds("forecasts", "id", outcomes.flatMap((item) => item.forecastId ? [item.forecastId] : []), forecast)).map((item) => [item.id, item]));
+  const result: Record<string, OutcomeView[]> = {};
+  for (const item of outcomes) (result[item.subject.id] ??= []).push({ ...item, forecast: item.forecastId ? forecasts.get(item.forecastId) ?? null : null });
+  for (const items of Object.values(result)) items.sort(byAsOf);
   return result;
 }, ["archive", "outcomes-for"], CACHE);
 
-export function sourceIdsOf(items: Array<Statement | Evaluation | Event | Outcome>): string[] {
-  return items.flatMap((item) => ("citation" in item ? [item.citation.sourceId] : item.citations.map((citation) => citation.sourceId)));
+// One forecast with its latest verdict and the words it came from.
+export type ForecastEntry = {
+  forecast: Forecast;
+  latest: Outcome | null;
+  history: number;
+  subject: { type: "statement"; value: StatementView } | { type: "evaluation"; value: EvaluationView };
+};
+export type ForecastRecord = { entries: ForecastEntry[]; counts: Record<Verdict | "awaiting", number> };
+
+// A person's track record: every published forecast card crediting them and
+// the latest verdict of each, newest words first. Only forecasts 임통 has
+// registered are counted, never everything the person has said.
+export const personForecastRecord = unstable_cache(async (personId: string): Promise<ForecastRecord> => {
+  const forecasts = (await published("forecasts").where("speakerId", "==", personId).get()).docs.map(forecast);
+  const [outcomes, subjects] = await Promise.all([
+    publishedByIds("outcomes", "forecastId", forecasts.map((item) => item.id), outcome),
+    Promise.all(forecasts.map((item) => db.doc(`${item.subject.type}s/${item.subject.id}`).get())),
+  ]);
+  const counts: ForecastRecord["counts"] = { correct: 0, wrong: 0, partly: 0, pending: 0, unverifiable: 0, awaiting: 0 };
+  const entries = forecasts.flatMap((item, index): ForecastEntry[] => {
+    const snapshot = subjects[index];
+    if (!snapshot.exists || snapshot.get("status") !== "published") return [];
+    const own = outcomes.filter((result) => result.forecastId === item.id).sort(byAsOf);
+    const latest = own.at(-1) ?? null;
+    counts[latest?.verdict ?? "awaiting"] += 1;
+    const subject = item.subject.type === "statement" ? { type: "statement" as const, value: statement(snapshot) } : { type: "evaluation" as const, value: evaluation(snapshot) };
+    return [{ forecast: item, latest, history: own.length, subject }];
+  });
+  entries.sort((left, right) => right.subject.value.occurredAt.localeCompare(left.subject.value.occurredAt));
+  return { entries, counts };
+}, ["archive", "person-forecasts"], CACHE);
+
+export function sourceIdsOf(items: Array<Statement | Evaluation | Event | Outcome | Forecast>): string[] {
+  return items.flatMap((item) => ("citation" in item ? [item.citation.sourceId] : "citations" in item ? item.citations.map((citation) => citation.sourceId) : []));
 }
 
 export type LedgerCorrection = { at: string; note: string; kind: "statement" | "evaluation" | "outcome"; id: string; label: string };
@@ -254,7 +299,8 @@ export const getAnchorVersions = unstable_cache(async (type: AnchorType, id: str
 export type PublishedRecord =
   | { type: "statement"; value: StatementView }
   | { type: "evaluation"; value: EvaluationView }
-  | { type: "outcome"; value: Outcome };
+  | { type: "outcome"; value: Outcome }
+  | { type: "forecast"; value: Forecast };
 
 export const getPublishedRecord = unstable_cache(async (type: AnchorType, id: string): Promise<PublishedRecord | null> => {
   const snapshot = await db.doc(`${type}s/${id}`).get();
@@ -263,5 +309,6 @@ export const getPublishedRecord = unstable_cache(async (type: AnchorType, id: st
     case "statement": return { type, value: statement(snapshot) };
     case "evaluation": return { type, value: evaluation(snapshot) };
     case "outcome": return { type, value: outcome(snapshot) };
+    case "forecast": return { type, value: forecast(snapshot) };
   }
 }, ["archive", "published-record"], CACHE);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ComparePicker } from "@/features/archive/ComparePicker";
 import { ShareButton } from "@/features/archive/ShareButton";
-import { Avatar, Empty, EvaluationCard, MoreLink, nameMap, SiteHeader, StatementCard } from "@/features/archive/components";
+import { Avatar, Empty, EvaluationCard, MoreLink, nameMap, SiteHeader, StatementCard, VerdictBadge } from "@/features/archive/components";
 import styles from "@/features/archive/archive.module.css";
 import { lifeDoor } from "@/features/archive/life";
 import { getSources, listPeople, listTopics, outcomesFor, sourceIdsOf, topicEvaluations, topicEvents, topicStatements, type StatementView } from "@/lib/archive/read";
@@ -96,12 +96,12 @@ export default async function TopicPage({ params, searchParams }: Props) {
 
       {said.length > 0 && <section className={styles.section} aria-labelledby="words-facts-title">
         <div className={styles.sectionHead}><h2 id="words-facts-title">말과 결과</h2></div>
-        <p className={styles.note}>누가 무엇을 말했고, 그 뒤 공식 자료로 확인된 사실은 무엇인지 나란히 놓았습니다. 임통은 옳고 그름을 판정하지 않습니다.</p>
+        <p className={styles.note}>누가 무엇을 말했고, 그 뒤 공식 자료로 확인된 사실은 무엇인지 나란히 놓았습니다. 의견은 판정하지 않고, 전망만 미리 공개한 기준으로 판정합니다.</p>
         <ol className={styles.wordsFacts}>{said.map((item) => {
           const fact = outcomes[item.id].at(-1)!;
           return <li key={item.id}>
             <div><small>{item.who} · {formatShortDate(item.at)}</small><Link href={item.href}>{item.text}</Link></div>
-            <div className={styles.fact}><small>그 후 실제로는 · {formatShortDate(fact.asOf)} 기준</small><p>{fact.summary}</p></div>
+            <div className={styles.fact}><small>{fact.forecast ? "전망 검증" : "그 후 실제로는"} · {formatShortDate(fact.asOf)} 기준{fact.verdict && <> <VerdictBadge verdict={fact.verdict} /></>}</small><p>{fact.summary}</p></div>
           </li>;
         })}</ol>
       </section>}

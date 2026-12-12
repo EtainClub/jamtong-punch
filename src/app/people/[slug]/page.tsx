@@ -2,10 +2,10 @@ import { shareMetadata } from "@/lib/site";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Avatar, CitationLinks, currentRole, Empty, EvaluationCard, MoreLink, nameMap, RATIOS_HIDDEN_NOTE, SiteHeader, StatementTimeline, type Names, type Sources } from "@/features/archive/components";
+import { Avatar, CitationLinks, currentRole, Empty, EvaluationCard, ForecastCriteria, ForecastTally, FORECAST_NOTE, MoreLink, nameMap, RATIOS_HIDDEN_NOTE, SiteHeader, StatementTimeline, VerdictBadge, type Names, type Sources } from "@/features/archive/components";
 import styles from "@/features/archive/archive.module.css";
 import { RelationsSection } from "@/features/archive/RelationsSection";
-import { getPerson, getSources, listPeople, listTopics, outcomesFor, personEvaluations, personEvaluationsGiven, personStatements, personTopicIds, sourceIdsOf, type PersonView, type StatementView } from "@/lib/archive/read";
+import { getPerson, getSources, listPeople, listTopics, outcomesFor, personEvaluations, personEvaluationsGiven, personForecastRecord, personStatements, personTopicIds, sourceIdsOf, type ForecastEntry, type ForecastRecord, type PersonView, type StatementView } from "@/lib/archive/read";
 import { formatShortDate } from "@/lib/content/format";
 import { MIN_PARTICIPANTS, present } from "@/lib/stats/present";
 import { ReportButton } from "@/features/archive/ReportButton";
@@ -22,7 +22,9 @@ export const dynamic = "force-dynamic";
 const PAGE_SIZE = 20;
 // How many records the year chart counts. Beyond this it shows the latest ones.
 const ACTIVITY_LIMIT = 500;
-const TABS = [["records", "기록"], ["views", "시선"], ["relations", "관계"]] as const;
+const TABS = [["records", "기록"], ["forecasts", "전망"], ["views", "시선"], ["relations", "관계"]] as const;
+// How many recent forecasts the records tab previews above the timeline.
+const FORECAST_PREVIEW = 3;
 type Tab = (typeof TABS)[number][0];
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -51,7 +53,9 @@ export default async function PersonPage({ params, searchParams }: Props) {
     const search = next.toString();
     return `/people/${person.id}${search ? `?${search}` : ""}`;
   };
-  const [people, topics] = await Promise.all([listPeople(), listTopics()]);
+  const [people, topics, forecasts] = await Promise.all([listPeople(), listTopics(), personForecastRecord(person.id)]);
+  // The forecasts tab exists only for people with a registered forecast.
+  const tabs = TABS.filter(([key]) => key !== "forecasts" || forecasts.entries.length > 0);
   const names = nameMap(people);
   const topicNames = nameMap(topics);
 
@@ -60,11 +64,59 @@ export default async function PersonPage({ params, searchParams }: Props) {
     <main className={styles.shell}>
       <Profile person={person} />
       {tab !== "relations" && <RelationPreview person={person} people={people} />}
-      <nav className={styles.tabs} aria-label="인물 기록 구분">{TABS.map(([key, label]) => <Link key={key} href={`/people/${person.id}${key === "records" ? "" : `?tab=${key}`}`} aria-current={tab === key ? "page" : undefined}>{label}</Link>)}</nav>
+      <nav className={styles.tabs} aria-label="인물 기록 구분">{tabs.map(([key, label]) => <Link key={key} href={`/people/${person.id}${key === "records" ? "" : `?tab=${key}`}`} aria-current={tab === key ? "page" : undefined}>{label}</Link>)}</nav>
+      {tab === "records" && !topic && forecasts.entries.length > 0 && <ForecastSummary person={person} record={forecasts} />}
+      {tab === "forecasts" && <Forecasts person={person} record={forecasts} names={names} />}
       {tab === "records" && <Records person={person} limit={PAGE_SIZE * (more + 1)} more={more} topic={topic} compare={compare} names={names} topicNames={topicNames} href={href} />}
       {tab === "views" && <Views person={person} limit={PAGE_SIZE * (more + 1)} more={more} names={names} topicNames={topicNames} href={href} />}
       {tab === "relations" && <RelationsSection person={person} people={people} mode="tab" />}
     </main>
+  </>;
+}
+
+// The track record at the top of a person's records: counts by verdict and
+// the latest few forecasts, linking to the full list.
+function ForecastSummary({ person, record }: { person: PersonView; record: ForecastRecord }) {
+  return <section className={styles.section} aria-labelledby="forecast-summary-title">
+    <div className={styles.sectionHead}><h2 id="forecast-summary-title">전망 성적 <small>{record.entries.length}</small></h2><Link href={`/people/${person.id}?tab=forecasts`}>전체 보기 →</Link></div>
+    <ForecastTally counts={record.counts} />
+    <ul className={styles.forecastPreview}>{record.entries.slice(0, FORECAST_PREVIEW).map((entry) => <li key={entry.forecast.id}>
+      <VerdictBadge verdict={entry.latest?.verdict ?? null} />
+      <Link href={subjectHref(entry)}>{entry.forecast.proposition}</Link>
+    </li>)}</ul>
+  </section>;
+}
+
+function subjectHref(entry: ForecastEntry) {
+  return `/${entry.subject.type === "statement" ? "statements" : "evaluations"}/${entry.subject.value.id}`;
+}
+
+// Every forecast this person made, with the words, the criteria and the
+// latest verdict. The full facts and sources are on each record's page.
+function Forecasts({ person, record, names }: { person: PersonView; record: ForecastRecord; names: Names }) {
+  return <>
+    <section className={styles.section} aria-labelledby="forecast-title">
+      <div className={styles.sectionHead}><h2 id="forecast-title">{person.name}의 전망 성적</h2></div>
+      <ForecastTally counts={record.counts} />
+    </section>
+    <ol className={styles.viewList}>{record.entries.map((entry) => {
+      const words = entry.subject.type === "statement" ? entry.subject.value.quote ?? entry.subject.value.headline : entry.subject.value.quote ?? entry.subject.value.claim;
+      const target = entry.subject.type === "evaluation" ? names[entry.subject.value.targetPersonId] : null;
+      return <li key={entry.forecast.id}><article className={styles.forecastItem}>
+        <p className={styles.meta}>
+          <VerdictBadge verdict={entry.latest?.verdict ?? null} />
+          <time dateTime={entry.subject.value.occurredAt}>{formatShortDate(entry.subject.value.occurredAt, entry.subject.value.datePrecision, entry.subject.value.dateCertainty)}</time>
+          {target && <span>· {target}에 대한 말</span>}
+        </p>
+        <blockquote className={styles.quote}><Link href={subjectHref(entry)}>“{words}”</Link></blockquote>
+        <ForecastCriteria forecast={entry.forecast} />
+        {entry.latest
+          ? <p className={styles.outcomeText}><time dateTime={entry.latest.asOf}>{formatShortDate(entry.latest.asOf)} 기준</time> {entry.latest.summary}{entry.history > 1 && ` (판정 이력 ${entry.history - 1}건)`}</p>
+          : <p className={styles.note}>기준만 공개했고 아직 판정하지 않았습니다.</p>}
+        <div className={styles.links}><Link href={subjectHref(entry)}>출처와 근거 보기</Link></div>
+      </article></li>;
+    })}</ol>
+    <p className={styles.note}>{FORECAST_NOTE}</p>
   </>;
 }
 

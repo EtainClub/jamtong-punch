@@ -176,20 +176,58 @@ export const bracketSchema = z.object({
 }).strict();
 
 // What happened after a statement or an evaluation, told as facts from
-// official data ("그 후 실제로는"). It never says whether the speaker was right:
-// the reader puts the words and the facts side by side. Operators only.
+// official data ("그 후 실제로는"). A plain outcome never says whether the
+// speaker was right: the reader puts the words and the facts side by side.
+// Only when the words were a forecast, and a forecast card fixed in advance
+// what would make it right or wrong, does an outcome carry a verdict: the
+// result of comparing those published criteria with the facts. Operators only.
 export const OUTCOME_SUBJECT_TYPES = ["statement", "evaluation"] as const;
+const subject = z.object({ type: z.enum(OUTCOME_SUBJECT_TYPES), id }).strict();
+
+// A forecast card: the words restated as one checkable proposition, the
+// criteria that decide it and the deadline. Written before the verdict and
+// anchored on chain, so the criteria cannot be fitted to the result.
+export const FORECAST_MEASURES = ["figure", "event", "none"] as const;
+export const forecastSchema = z.object({
+  id,
+  subject,
+  // Always with the speaker as subject: "이재명 정부 임기 안에 코스피가 5000에 닿지 못한다".
+  proposition: z.string().min(1),
+  criteria: z.string().min(1),
+  // null: no deadline, so only an event can settle it (or it stays open).
+  deadline: date.nullable().default(null),
+  deadlineLabel: z.string().min(1).nullable().default(null),
+  // How it is decided: a figure (an index, a statistic), an event (enacted,
+  // downgraded), or "none" when no fair criterion exists (판정 불가).
+  measure: z.enum(FORECAST_MEASURES),
+  status,
+  corrections,
+}).strict()
+  .refine((value) => value.measure !== "none" || value.deadline === null, "a forecast without criteria has no deadline")
+  .refine((value) => value.deadlineLabel === null || value.deadline !== null, "a deadline label needs a deadline");
+
+export const VERDICTS = ["correct", "wrong", "partly", "pending", "unverifiable"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+// Verdicts that settle a forecast for good.
+export const SETTLED_VERDICTS: readonly Verdict[] = ["correct", "wrong", "partly"];
+
 export const outcomeSchema = z.object({
   id,
-  subject: z.object({ type: z.enum(OUTCOME_SUBJECT_TYPES), id }).strict(),
+  subject,
   // The date the facts below describe ("as of"), not when it was written.
   asOf: date,
   summary: z.string().min(1),
   figures: z.array(z.object({ label: z.string().min(1), value: z.string().min(1) }).strict()).max(6).default([]),
   citations: z.array(citationSchema).min(1),
+  forecastId: id.nullable().default(null),
+  verdict: z.enum(VERDICTS).nullable().default(null),
+  // Why a forecast is settled before its deadline (e.g. "불가능하다던 5000을 넘었다").
+  decisive: z.string().min(1).nullable().default(null),
   status,
   corrections,
-}).strict();
+}).strict()
+  .refine((value) => (value.forecastId === null) === (value.verdict === null), "a verdict needs its forecast card, and a forecast card needs a verdict")
+  .refine((value) => value.decisive === null || (value.verdict !== null && SETTLED_VERDICTS.includes(value.verdict)), "only a settled verdict has a decisive reason");
 
 export type Citation = z.infer<typeof citationSchema>;
 export type Source = z.infer<typeof sourceSchema>;
@@ -200,6 +238,7 @@ export type Event = z.infer<typeof eventSchema>;
 export type Topic = z.infer<typeof topicSchema>;
 export type Bracket = z.infer<typeof bracketSchema>;
 export type Outcome = z.infer<typeof outcomeSchema>;
+export type Forecast = z.infer<typeof forecastSchema>;
 
 export type RelationshipEvidence = {
   type: "mention" | "evaluation";

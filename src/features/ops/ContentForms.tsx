@@ -160,6 +160,7 @@ export function ContentForm(props: FormProps) {
     case "sources": return <SourceForm {...props} />;
     case "brackets": return <BracketForm {...props} />;
     case "outcomes": return <OutcomeForm {...props} />;
+    case "forecasts": return <ForecastForm {...props} />;
   }
 }
 
@@ -448,25 +449,68 @@ function SourceForm({ draft, update, isNew }: FormProps) {
 
 type Figure = { label: string; value: string };
 
-// "그 후 실제로는": facts from official data after a statement or evaluation.
-// No verdict field on purpose: the page puts words and facts side by side.
-function OutcomeForm({ draft, update, refs }: FormProps) {
-  const subject = (draft.subject ?? { type: "statement", id: "" }) as { type: string; id: string };
+function subjectOptions(refs: Refs, type: string): Option[] {
   const names = new Map(refs.people.map((item) => [item.id, str(item.name)]));
-  const records = subject.type === "evaluation"
+  return type === "evaluation"
     ? withStatus(refs.evaluations, (item) => `${str((item.evaluator as { name?: string } | undefined)?.name)} → ${names.get(str(item.targetPersonId)) ?? "?"} · ${str(item.claim).slice(0, 50)}`)
     : withStatus(refs.statements, (item) => `${names.get(str(item.personId)) ?? "?"} · ${str(item.headline)}`);
+}
+
+const verdictChoices: Choices = [["correct", "맞음"], ["wrong", "틀림"], ["partly", "일부 맞음"], ["pending", "진행 중"], ["unverifiable", "판정 불가"]];
+
+// "그 후 실제로는": facts from official data after a statement or evaluation.
+// A verdict only when the record has a forecast card: the verdict is the
+// card's published criteria compared with these facts.
+function OutcomeForm({ draft, update, refs }: FormProps) {
+  const subject = (draft.subject ?? { type: "statement", id: "" }) as { type: string; id: string };
+  const records = subjectOptions(refs, subject.type);
   const figures = list<Figure>(draft.figures);
+  const forecast = refs.forecasts.find((item) => (item.subject as { id?: string } | undefined)?.id === subject.id && subject.id);
+  const forecastId = str(draft.forecastId);
+  const verdict = str(draft.verdict);
+  const deadline = forecast ? str(forecast.deadline) : "";
+  const settled = verdict === "correct" || verdict === "wrong" || verdict === "partly";
+  const early = !deadline || str(draft.asOf) < deadline;
   return <>
-    <p className={`${styles.help} ${styles.wide}`}>말한 뒤 실제로 어떻게 됐는지를 공식 통계·기관 자료로 적습니다. &lsquo;맞았다·틀렸다&rsquo;는 쓰지 않습니다. 이재명 대통령의 약속·예측에도 똑같이 붙입니다.</p>
-    <Field label="대상 종류" required><Select value={subject.type} onChange={(type) => update({ subject: { type, id: "" } })} choices={[["statement", "언행"], ["evaluation", "평가(시선)"]]} /></Field>
-    <Field label="대상 기록" required hint="공개하려면 대상 기록도 공개 상태여야 합니다"><Select value={subject.id} onChange={(id) => update({ subject: { ...subject, id } })} choices={toChoices(records)} placeholder="고르세요" /></Field>
+    <p className={`${styles.help} ${styles.wide}`}>말한 뒤 실제로 어떻게 됐는지를 공식 통계·기관 자료로 적습니다. 전망 기준이 있는 기록만 판정을 붙이고, 그 밖의 주장·해석에는 &lsquo;맞았다·틀렸다&rsquo;를 쓰지 않습니다. 이재명 대통령의 약속·예측에도 똑같이 붙입니다.</p>
+    <Field label="대상 종류" required><Select value={subject.type} onChange={(type) => update({ subject: { type, id: "" }, forecastId: null, verdict: null, decisive: null })} choices={[["statement", "언행"], ["evaluation", "평가(시선)"]]} /></Field>
+    <Field label="대상 기록" required hint="공개하려면 대상 기록도 공개 상태여야 합니다"><Select value={subject.id} onChange={(id) => update({ subject: { ...subject, id }, forecastId: null, verdict: null, decisive: null })} choices={toChoices(records)} placeholder="고르세요" /></Field>
     <Field label="기준일" required hint="아래 사실이 가리키는 날짜(통계 기준일 등)"><input type="date" value={str(draft.asOf)} onChange={(event) => update({ asOf: event.target.value })} /></Field>
+    {forecast
+      ? <>
+        <label className={`${styles.checkbox} ${styles.wide}`}><input type="checkbox" checked={forecastId === forecast.id} onChange={(event) => update(event.target.checked ? { forecastId: forecast.id, verdict: str(forecast.measure) === "none" ? "unverifiable" : "pending" } : { forecastId: null, verdict: null, decisive: null })} />전망 판정으로 등록 <small>기준: {str(forecast.criteria)}{deadline && ` · 기한 ${deadline}`}</small></label>
+        {forecastId && <Field label="판정" required hint={str(forecast.measure) === "none" ? "기준이 없는 전망은 '판정 불가'만 고를 수 있습니다" : "기한 전이면 '진행 중'. 맞음·틀림·일부 맞음은 기한이 지났거나 기한과 상관없이 결과가 확정됐을 때만"}>
+          <Select value={verdict} onChange={(next) => update({ verdict: next, decisive: next === "correct" || next === "wrong" || next === "partly" ? draft.decisive ?? null : null })} choices={verdictChoices} />
+        </Field>}
+        {forecastId && settled && early && <Field label="기한 전 확정 사유" required wide hint="예: '불가능하다던 코스피 5000을 ○월 ○일 종가로 넘었다'"><input value={str(draft.decisive)} onChange={(event) => update({ decisive: orNull(event.target.value) })} /></Field>}
+      </>
+      : subject.id && <p className={`${styles.help} ${styles.wide}`}>이 기록에는 전망 기준이 없어 판정 없이 사실만 붙습니다. 판정하려면 &lsquo;전망 기준&rsquo; 탭에서 기준을 먼저 등록하세요.</p>}
     <Field label="사실 서술" required wide hint="주어는 자료입니다. 예: '서울 아파트 착공은 2026년 상반기 1만3121호였다(국토부).' 평가하는 말을 넣지 않습니다"><textarea value={str(draft.summary)} onChange={(event) => update({ summary: event.target.value })} /></Field>
     <Field label="수치" optional wide hint="한 줄에 '항목 | 값', 최대 6개. 예: 상반기 착공 | 1만3121호">
       <CommitInput value={figures} format={(current) => (current as Figure[]).map((item) => `${item.label} | ${item.value}`).join("\n")} parse={(text) => text.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => { const [label, ...value] = line.split("|"); return { label: label.trim(), value: value.join("|").trim() }; }).filter((item) => item.label && item.value).slice(0, 6)} onCommit={(value) => update({ figures: value })} />
     </Field>
     <CitationList value={list<Citation>(draft.citations)} sources={refs.sources} onChange={(citations) => update({ citations })} />
+    <Status draft={draft} update={update} />
+    <Corrections draft={draft} update={update} />
+  </>;
+}
+
+// A forecast card: the words restated as one checkable proposition and the
+// criteria that will decide it, published before any verdict.
+function ForecastForm({ draft, update, refs }: FormProps) {
+  const subject = (draft.subject ?? { type: "evaluation", id: "" }) as { type: string; id: string };
+  const measure = str(draft.measure);
+  return <>
+    <p className={`${styles.help} ${styles.wide}`}>전망·추측성 발언을 검증할 수 있는 한 문장으로 다시 쓰고, 무엇이 일어나면 맞음·틀림인지 기준을 먼저 공개합니다. 모호한 말은 기준을 좁혀(예: &lsquo;망한다&rsquo; → 국가부도·신용등급 2단계 강등·연간 마이너스 성장) 판정하고, 그래도 기준을 세울 수 없으면 &lsquo;기준 없음&rsquo;으로 둡니다. 한 기록에 기준은 하나입니다.</p>
+    <Field label="대상 종류" required><Select value={subject.type} onChange={(type) => update({ subject: { type, id: "" } })} choices={[["statement", "언행"], ["evaluation", "평가(시선)"]]} /></Field>
+    <Field label="대상 기록" required hint="전망을 말한 사람의 성적에 들어갑니다(평가는 평가자)"><Select value={subject.id} onChange={(id) => update({ subject: { ...subject, id } })} choices={toChoices(subjectOptions(refs, subject.type))} placeholder="고르세요" /></Field>
+    <Field label="명제" required wide hint="주어는 말한 사람의 전망. 예: '이재명 정부 임기 안에 코스피가 5000에 닿지 못한다'"><input value={str(draft.proposition)} onChange={(event) => update({ proposition: event.target.value })} /></Field>
+    <Field label="판정 방식" required><Select value={measure} onChange={(next) => update(next === "none" ? { measure: next, deadline: null, deadlineLabel: null } : { measure: next })} choices={[["figure", "수치(지수·통계)"], ["event", "사건(시행·통과·강등 등)"], ["none", "기준 없음(판정 불가)"]]} /></Field>
+    <Field label="판정 기준" required wide hint="무엇이 어떤 자료로 확인되면 맞음·틀림인가. 예: '한국거래소 코스피 종가 5000 이상인 날이 있으면 틀림, 임기 종료까지 없으면 맞음'"><textarea value={str(draft.criteria)} onChange={(event) => update({ criteria: event.target.value })} /></Field>
+    {measure !== "none" && <>
+      <Field label="기한" optional hint="없으면 사건이 일어날 때만 확정됩니다"><input type="date" value={str(draft.deadline)} onChange={(event) => update({ deadline: orNull(event.target.value), ...(event.target.value ? {} : { deadlineLabel: null }) })} /></Field>
+      {str(draft.deadline) && <Field label="기한 설명" optional hint="예: 이재명 대통령 임기 종료"><input value={str(draft.deadlineLabel)} onChange={(event) => update({ deadlineLabel: orNull(event.target.value) })} /></Field>}
+    </>}
     <Status draft={draft} update={update} />
     <Corrections draft={draft} update={update} />
   </>;

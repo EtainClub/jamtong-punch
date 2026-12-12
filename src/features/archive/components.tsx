@@ -1,9 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { Citation, Evaluation, Outcome, Person } from "@/content/schema";
-import type { Credited, SourceView, StatementView } from "@/lib/archive/read";
-import { citationHref, citationLabel, evaluationFormatLabels, formatDate, formatShortDate, formatTimecode, statementKindLabels } from "@/lib/content/format";
+import type { Citation, Evaluation, Forecast, Person, Verdict } from "@/content/schema";
+import type { Credited, ForecastRecord, OutcomeView, SourceView, StatementView } from "@/lib/archive/read";
+import { citationHref, citationLabel, evaluationFormatLabels, formatDate, formatShortDate, formatTimecode, statementKindLabels, verdictLabels } from "@/lib/content/format";
 import type { Stance } from "@/lib/domain";
 import { MIN_PARTICIPANTS, present } from "@/lib/stats/present";
 import { AccountMenu } from "./AccountMenu";
@@ -112,26 +112,97 @@ function SpeakerBadge({ verified }: { verified: boolean }) {
   return <span className={styles.badge} title="원본에서 이 사람의 말인지 아직 확인하지 않았습니다">화자 확인 전</span>;
 }
 
-export type Outcomes = Record<string, Outcome[]>;
+export type Outcomes = Record<string, OutcomeView[]>;
 
-// What happened after the words, from official data. Shown beside the words,
-// never as a verdict on them: the reader compares.
-function OutcomeList({ items, sources }: { items?: Outcome[]; sources: Sources }) {
+function Corrections({ items }: { items: Array<{ at: string; note: string }> }) {
+  if (!items.length) return null;
+  return <span>정정 {items.length}건: {items.map((correction) => `${formatShortDate(correction.at)} ${correction.note}`).join(" · ")}</span>;
+}
+
+function OutcomeFacts({ item, sources }: { item: OutcomeView; sources: Sources }) {
+  return <div className={styles.outcome}>
+    <p className={styles.meta}><time dateTime={item.asOf}>{formatShortDate(item.asOf)} 기준</time>{item.verdict && <VerdictBadge verdict={item.verdict} />}</p>
+    <p className={styles.outcomeText}>{item.summary}</p>
+    {item.decisive && <p className={styles.decisive}>기한 전 확정: {item.decisive}</p>}
+    {item.figures.length > 0 && <dl className={styles.figures}>{item.figures.map((figure, index) => <div key={index}><dt>{figure.label}</dt><dd>{figure.value}</dd></div>)}</dl>}
+    <CitationLinks citations={item.citations} sources={sources} />
+    <div className={styles.links}>
+      <Link className={styles.verifyLink} href={`/verify/outcome/${item.id}`}>⛓ 블록체인 대조</Link>
+      <Corrections items={item.corrections} />
+    </div>
+  </div>;
+}
+
+export function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
+  return <span className={styles.verdict} data-verdict={verdict ?? "awaiting"}>{verdict ? verdictLabels[verdict] : "판정 전"}</span>;
+}
+
+export const FORECAST_NOTE = "전망은 미리 공개한 기준과 공식 자료를 대조해 판정합니다. 기준을 세울 수 없는 말은 '판정 불가'로 둡니다. 의견과 해석은 판정하지 않습니다.";
+
+// The forecast card comes before its verdict on screen, so a verdict is never
+// read apart from the criteria that produced it.
+export function ForecastCriteria({ forecast }: { forecast: Forecast }) {
+  return <dl className={styles.criteria}>
+    <div><dt>명제</dt><dd>{forecast.proposition}</dd></div>
+    <div><dt>기준</dt><dd>{forecast.criteria}</dd></div>
+    {forecast.deadline && <div><dt>기한</dt><dd><time dateTime={forecast.deadline}>{formatShortDate(forecast.deadline)}</time>{forecast.deadlineLabel && ` (${forecast.deadlineLabel})`}</dd></div>}
+  </dl>;
+}
+
+// What happened after the words. A plain outcome is facts beside the words,
+// never a verdict on them; a forecast's outcomes carry the verdict that its
+// published criteria give, newest first, earlier ones kept as history.
+function OutcomeList({ items, sources }: { items?: OutcomeView[]; sources: Sources }) {
   if (!items?.length) return null;
-  return <section className={styles.outcomes} aria-label="그 후 실제로는">
-    <h4>그 후 실제로는</h4>
-    {items.map((item) => <div key={item.id} className={styles.outcome}>
-      <p className={styles.meta}><time dateTime={item.asOf}>{formatShortDate(item.asOf)} 기준</time></p>
-      <p className={styles.outcomeText}>{item.summary}</p>
-      {item.figures.length > 0 && <dl className={styles.figures}>{item.figures.map((figure, index) => <div key={index}><dt>{figure.label}</dt><dd>{figure.value}</dd></div>)}</dl>}
-      <CitationLinks citations={item.citations} sources={sources} />
+  const judged = items.filter((item) => item.forecast);
+  const plain = items.filter((item) => !item.forecast);
+  const latest = judged.at(-1);
+  return <>
+    {latest && <section className={styles.outcomes} data-forecast aria-label="전망 검증">
+      <h4>전망 검증 <VerdictBadge verdict={latest.verdict} /></h4>
+      <ForecastCriteria forecast={latest.forecast!} />
+      <OutcomeFacts item={latest} sources={sources} />
+      {judged.length > 1 && <details className={styles.context}><summary>판정 이력 {judged.length - 1}건</summary>
+        {judged.slice(0, -1).reverse().map((item) => <OutcomeFacts key={item.id} item={item} sources={sources} />)}
+      </details>}
       <div className={styles.links}>
-        <Link className={styles.verifyLink} href={`/verify/outcome/${item.id}`}>⛓ 블록체인 대조</Link>
-        {item.corrections.length > 0 && <span>정정 {item.corrections.length}건: {item.corrections.map((correction) => `${formatShortDate(correction.at)} ${correction.note}`).join(" · ")}</span>}
+        <Link className={styles.verifyLink} href={`/verify/forecast/${latest.forecast!.id}`}>⛓ 판정 기준 대조</Link>
+        <Corrections items={latest.forecast!.corrections} />
       </div>
-    </div>)}
-    <p className={styles.outcomeNote}>임통은 말의 옳고 그름을 판정하지 않습니다. 공식 자료로 확인한 그 뒤의 사실을 나란히 둡니다.</p>
-  </section>;
+      <p className={styles.outcomeNote}>{FORECAST_NOTE}</p>
+    </section>}
+    {plain.length > 0 && <section className={styles.outcomes} aria-label="그 후 실제로는">
+      <h4>그 후 실제로는</h4>
+      {plain.map((item) => <OutcomeFacts key={item.id} item={item} sources={sources} />)}
+      <p className={styles.outcomeNote}>임통은 의견의 옳고 그름을 판정하지 않습니다. 공식 자료로 확인한 그 뒤의 사실을 나란히 둡니다.</p>
+    </section>}
+  </>;
+}
+
+// How many settled verdicts a hit rate needs. Below this a percentage of one
+// or two forecasts would brand a person rather than describe them.
+export const MIN_SETTLED_FOR_RATE = 5;
+const RECORD_ORDER = ["correct", "partly", "wrong", "pending", "unverifiable", "awaiting"] as const;
+
+// A person's forecast track record as counts, with a hit rate only once
+// enough forecasts are settled.
+export function ForecastTally({ counts }: { counts: ForecastRecord["counts"] }) {
+  const total = RECORD_ORDER.reduce((sum, key) => sum + counts[key], 0);
+  const settled = counts.correct + counts.wrong + counts.partly;
+  return <div className={styles.tally}>
+    <div className={styles.tallyBar} role="img" aria-label={RECORD_ORDER.filter((key) => counts[key]).map((key) => `${key === "awaiting" ? "판정 전" : verdictLabels[key]} ${counts[key]}건`).join(", ")}>
+      {RECORD_ORDER.filter((key) => counts[key]).map((key) => <span key={key} data-verdict={key} style={{ flexGrow: counts[key] }} />)}
+    </div>
+    <ul className={styles.tallyCounts}>{RECORD_ORDER.filter((key) => counts[key] || key === "correct" || key === "wrong").map((key) => <li key={key}>
+      <VerdictBadge verdict={key === "awaiting" ? null : key} /> <b>{counts[key]}</b>
+    </li>)}</ul>
+    <p className={styles.note}>
+      {settled >= MIN_SETTLED_FOR_RATE
+        ? <>확정된 {settled}건 중 맞음 <b>{counts.correct}건({Math.round((counts.correct / settled) * 100)}%)</b>{counts.partly > 0 && `, 일부 맞음 ${counts.partly}건`}. </>
+        : <>전망 {total}건 · 확정 {settled}건. 확정 판정이 {MIN_SETTLED_FOR_RATE}건 이상이면 맞음 비율을 함께 보입니다. </>}
+      임통이 등록한 전망만 셉니다. 이 사람이 한 모든 말의 적중률이 아닙니다.
+    </p>
+  </div>;
 }
 
 function AssertionBadge({ type }: { type: string }) {

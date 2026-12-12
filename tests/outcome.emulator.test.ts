@@ -35,6 +35,8 @@ const outcome = (extra: Record<string, unknown> = {}) => ({
     for (const [type, id] of created) batch.delete(db.doc(`${type}/${id}`));
     batch.delete(db.doc("anchors/outcome_oc-outcome"));
     batch.delete(db.doc("anchors/statement_oc-statement"));
+    batch.delete(db.doc("anchors/forecast_oc-forecast"));
+    batch.delete(db.doc("anchors/outcome_oc-verdict"));
     await batch.commit();
   });
 
@@ -53,5 +55,41 @@ const outcome = (extra: Record<string, unknown> = {}) => ({
     expect(versions[0]).toMatchObject({ v: 1, op: "publish" });
     expect((await db.doc("outcomes/oc-outcome").get()).get("sourceIds")).toEqual(["oc-data"]);
     await expect(save("statements", statement("archived"))).rejects.toThrow(/outcomes\/oc-outcome/);
+  });
+
+  describe("with a forecast card", () => {
+    const forecast = (extra: Record<string, unknown> = {}) => ({
+      id: "oc-forecast", subject: { type: "statement", id: "oc-statement" }, proposition: "올해 안에 착공이 2만 호를 넘는다",
+      criteria: "국토부 착공 통계로 연간 2만 호를 넘으면 맞음, 넘지 못하면 틀림", deadline: "2026-12-31", deadlineLabel: null, measure: "figure", status: "published", ...extra,
+    });
+    const verdict = (extra: Record<string, unknown> = {}) => outcome({ id: "oc-verdict", forecastId: "oc-forecast", verdict: "pending", ...extra });
+
+    test("credit the speaker and allow one card per record", async () => {
+      await save("statements", statement("published"));
+      await save("forecasts", forecast());
+      expect((await db.doc("forecasts/oc-forecast").get()).get("speakerId")).toBe("oc-person");
+      await expect(save("forecasts", forecast({ id: "oc-forecast-2" }))).rejects.toThrow(/one forecast card/);
+    });
+
+    test("settle before the deadline only with a decisive reason", async () => {
+      await expect(save("outcomes", verdict({ verdict: "correct" }))).rejects.toThrow(/decisive reason/);
+      await save("outcomes", verdict({ verdict: "correct", decisive: "11월에 이미 2만 호를 넘었다" }));
+      expect((await db.doc("outcomes/oc-verdict").get()).get("verdict")).toBe("correct");
+    });
+
+    test("need no decisive reason at the deadline", async () => {
+      await expect(save("outcomes", verdict({ asOf: "2026-12-31", verdict: "wrong", decisive: "사유" }))).rejects.toThrow(/needs no decisive reason/);
+      await save("outcomes", verdict({ asOf: "2026-12-31", verdict: "wrong" }));
+    });
+
+    test("can only be unverifiable without criteria", async () => {
+      await save("forecasts", forecast({ measure: "none", deadline: null }));
+      await expect(save("outcomes", verdict({ verdict: "pending" }))).rejects.toThrow(/only be unverifiable/);
+      await save("outcomes", verdict({ verdict: "unverifiable" }));
+    });
+
+    test("keep the card while a verdict uses it", async () => {
+      await expect(save("forecasts", forecast({ measure: "none", deadline: null, status: "archived" }))).rejects.toThrow(/outcomes\/oc-verdict/);
+    });
   });
 });

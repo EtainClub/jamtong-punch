@@ -1,4 +1,4 @@
-import type { Citation, Evaluation, Outcome, Statement } from "@/content/schema";
+import type { Citation, Evaluation, Forecast, Outcome, Statement } from "@/content/schema";
 
 // The exact bytes whose SHA-256 goes on chain. Server and browser both run
 // this, so it must stay pure and deterministic: keys sorted, strings in NFC,
@@ -8,7 +8,7 @@ import type { Citation, Evaluation, Outcome, Statement } from "@/content/schema"
 // changes, and keep the old rule so old anchors can still be checked.
 
 export const ANCHOR_FORMAT = "imtong-anchor/1";
-export const ANCHOR_TYPES = ["statement", "evaluation", "outcome"] as const;
+export const ANCHOR_TYPES = ["statement", "evaluation", "outcome", "forecast"] as const;
 export type AnchorType = (typeof ANCHOR_TYPES)[number];
 
 type SourceRef = { url: string; videoId: string | null };
@@ -95,17 +95,40 @@ export function outcomePayload(value: Outcome, sources: SourceRefs) {
     summary: value.summary,
     figures: value.figures,
     citations: value.citations.map((item) => citation(item, sources)),
+    // Present only on a forecast verdict, so outcomes anchored before
+    // verdicts existed keep their hashes (sortDeep drops undefined keys).
+    forecastId: value.forecastId ?? undefined,
+    verdict: value.verdict ?? undefined,
+    decisive: value.decisive ?? undefined,
     corrections: value.corrections,
   };
 }
 
-export type AnchoredRecord = Statement | Evaluation | Outcome;
+// The criteria are hashed before any verdict: changing them afterwards shows
+// up as a new version on chain.
+export function forecastPayload(value: Forecast) {
+  return {
+    schema: ANCHOR_FORMAT,
+    type: "forecast",
+    id: value.id,
+    subject: value.subject,
+    proposition: value.proposition,
+    criteria: value.criteria,
+    deadline: value.deadline,
+    deadlineLabel: value.deadlineLabel,
+    measure: value.measure,
+    corrections: value.corrections,
+  };
+}
+
+export type AnchoredRecord = Statement | Evaluation | Outcome | Forecast;
 
 export function payloadFor(type: AnchorType, value: AnchoredRecord, sources: SourceRefs) {
   switch (type) {
     case "statement": return statementPayload(value as Statement, sources);
     case "evaluation": return evaluationPayload(value as Evaluation, sources);
     case "outcome": return outcomePayload(value as Outcome, sources);
+    case "forecast": return forecastPayload(value as Forecast);
   }
 }
 

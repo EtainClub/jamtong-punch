@@ -30,7 +30,8 @@ type Card = {
   subtitle?: string | null;
   footer?: string | null;
   // "그 후 실제로는": what official data showed afterwards, as one line.
-  outcome?: { asOf: string; text: string } | null;
+  // verdict: a forecast verdict label, shown with the date it holds for.
+  outcome?: { asOf: string; text: string; verdict?: string | null } | null;
 };
 
 // One layout for every shared page: what it is, the headline, an optional
@@ -40,7 +41,7 @@ export async function ogCard({ eyebrow, title, quote, subtitle, footer, outcome 
   const heading = clip(title, 54);
   const body = quote ? `“${clip(quote, outcome ? 70 : 110)}”` : null;
   const line = subtitle ? clip(subtitle, 60) : null;
-  const after = outcome ? { label: `그 후 실제로는 · ${outcome.asOf} 기준`, text: clip(outcome.text, 64) } : null;
+  const after = outcome ? { label: outcome.verdict ? `전망 판정 ${outcome.verdict} · ${outcome.asOf} 기준` : `그 후 실제로는 · ${outcome.asOf} 기준`, text: clip(outcome.text, 64) } : null;
   const bold = [SITE_NAME, eyebrow, heading, after?.label ?? ""].join("");
   // With a result on the card the site line shortens so the footer fits.
   const site = after ? "im.jamtong.kr" : "im.jamtong.kr · 원자료로 끝나는 인물 아카이브";
